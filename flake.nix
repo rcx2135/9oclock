@@ -1,37 +1,42 @@
-
 {
   description = "9oclock";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs }:
+  outputs =
+    { self, nixpkgs }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
-    in {
+    in
+    {
       packages.${system}.default = pkgs.stdenv.mkDerivation {
         pname = "9oclock";
         version = "0.1.0";
 
         src = ./.;
 
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          wayland-scanner
+        ];
+
+        buildInputs = with pkgs; [
+          wayland
+          wayland-protocols
+        ];
+
         buildPhase = ''
-          $CC main.c -o 9oclock
+          make
         '';
 
         installPhase = ''
           mkdir -p $out/bin
-          cp 9oclock $out/bin/
+          cp build/9oclock $out/bin/
         '';
 
         meta.mainProgram = "9oclock";
       };
 
-      devShells.${system}.default = pkgs.mkShell {
-        packages = with pkgs; [
-          gcc
-          wayland
-        ];
-      };
     };
 }
