@@ -441,9 +441,10 @@ bool n_init(n_ctx_t *ctx) {
   wl_surface_commit(ctx->surface);
 
   if (!ctx->compositor || !ctx->subcompositor || !ctx->wm_base || !ctx->shm ||
-      !ctx->buffer_manager || !ctx->viewporter) {
-    return false;
-  }
+        !ctx->buffer_manager || !ctx->viewporter || !ctx->seat ||
+        !ctx->decoration_manager) {
+      return false;
+    }
 
   return true;
 }
