@@ -409,6 +409,12 @@ bool n_init(n_ctx_t *ctx) {
   wl_registry_add_listener(ctx->registry, &wl_registry_listener, ctx);
   wl_display_roundtrip(ctx->display);
 
+  if (!ctx->compositor || !ctx->subcompositor || !ctx->wm_base || !ctx->shm ||
+        !ctx->buffer_manager || !ctx->viewporter || !ctx->seat ||
+        !ctx->decoration_manager) {
+      return false;
+    }
+
   ctx->surface = wl_compositor_create_surface(ctx->compositor);
   ctx->buffer = wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(
       ctx->buffer_manager, 0, 0, 0, 0);
@@ -439,12 +445,6 @@ bool n_init(n_ctx_t *ctx) {
   }
 
   wl_surface_commit(ctx->surface);
-
-  if (!ctx->compositor || !ctx->subcompositor || !ctx->wm_base || !ctx->shm ||
-        !ctx->buffer_manager || !ctx->viewporter || !ctx->seat ||
-        !ctx->decoration_manager) {
-      return false;
-    }
 
   return true;
 }
