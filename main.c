@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -66,6 +67,9 @@ typedef struct {
   struct wl_seat *seat;
   struct wl_pointer *pointer;
 
+  struct wl_buffer *white_buffer;
+  struct wl_buffer *eye_buffer;
+
   eye_t eyes[2];
 
   double pointer_x;
@@ -105,12 +109,44 @@ static void pointer_button_handler(void *data, struct wl_pointer *wl_pointer,
                                    uint32_t serial, uint32_t time,
                                    uint32_t button, uint32_t state) {}
 
+static void pointer_axis_handler(void *data, struct wl_pointer *wl_pointer,
+                                 uint32_t time, uint32_t axis,
+                                 wl_fixed_t value) {}
+
+static void pointer_axis_source_handler(void *data,
+                                        struct wl_pointer *wl_pointer,
+                                        uint32_t axis_source) {}
+
+static void pointer_axis_stop_handler(void *data, struct wl_pointer *wl_pointer,
+                                      uint32_t time, uint32_t axis) {}
+
+static void pointer_axis_discrete_handler(void *data,
+                                          struct wl_pointer *wl_pointer,
+                                          uint32_t axis, int32_t discrete) {}
+
+static void pointer_axis_value120_handler(void *data,
+                                          struct wl_pointer *wl_pointer,
+                                          uint32_t axis, int32_t value120) {}
+
+static void
+pointer_axis_relative_direction_handler(void *data,
+                                        struct wl_pointer *wl_pointer,
+                                        uint32_t axis, uint32_t direction) {}
+
 static struct wl_pointer_listener pointer_listener = {
     .motion = pointer_motion_handler,
     .leave = pointer_leave_handler,
     .enter = pointer_enter_handler,
     .frame = pointer_frame_handler,
     .button = pointer_button_handler,
+
+    .axis = pointer_axis_handler,
+    .axis_source = pointer_axis_source_handler,
+    .axis_stop = pointer_axis_stop_handler,
+    .axis_discrete = pointer_axis_discrete_handler,
+    .axis_value120 = pointer_axis_value120_handler,
+    .axis_relative_direction = pointer_axis_relative_direction_handler,
+
 };
 
 static void seat_capabilities_handler(void *data, struct wl_seat *wl_seat,
@@ -290,6 +326,16 @@ eye_t eye_create(n_ctx_t *ctx, struct wl_buffer *white_buffer,
   return eye;
 }
 
+void eye_destroy(eye_t *eye) {
+  wp_viewport_destroy(eye->eye_viewport);
+  wl_subsurface_destroy(eye->eye_sub);
+  wl_surface_destroy(eye->eye_surface);
+
+  wp_viewport_destroy(eye->white_viewport);
+  wl_subsurface_destroy(eye->white_sub);
+  wl_surface_destroy(eye->white_surface);
+}
+
 static void surface_configure(void *data, struct xdg_surface *xdg_surface,
                               uint32_t serial) {
   printf("configure\n");
@@ -346,8 +392,95 @@ struct wl_buffer *wl_buffer_from_image(struct wl_shm *shm,
   stbi_image_free(image_data);
   wl_shm_pool_destroy(pool);
   munmap(pool_data, shm_pool_size);
+  close(fd);
 
   return buffer;
+}
+
+bool n_init(n_ctx_t *ctx) {
+  ctx->display = wl_display_connect(NULL);
+
+  if (ctx->display == NULL) {
+    return false;
+  }
+
+  ctx->registry = wl_display_get_registry(ctx->display);
+
+  wl_registry_add_listener(ctx->registry, &wl_registry_listener, ctx);
+  wl_display_roundtrip(ctx->display);
+
+  ctx->surface = wl_compositor_create_surface(ctx->compositor);
+  ctx->buffer = wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(
+      ctx->buffer_manager, 0, 0, 0, 0);
+  ctx->viewport = wp_viewporter_get_viewport(ctx->viewporter, ctx->surface);
+
+  ctx->xdg_surface = xdg_wm_base_get_xdg_surface(ctx->wm_base, ctx->surface);
+  xdg_surface_add_listener(ctx->xdg_surface, &surface_listener, ctx);
+
+  ctx->xdg_toplevel = xdg_surface_get_toplevel(ctx->xdg_surface);
+  xdg_toplevel_add_listener(ctx->xdg_toplevel, &toplevel_listener, ctx);
+
+  xdg_toplevel_set_title(ctx->xdg_toplevel, "9oclock");
+  xdg_toplevel_set_app_id(ctx->xdg_toplevel, "9oclock");
+
+  ctx->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+      ctx->decoration_manager, ctx->xdg_toplevel);
+  zxdg_toplevel_decoration_v1_set_mode(
+      ctx->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE); // idk
+
+  ctx->white_buffer =
+      wl_buffer_from_image(ctx->shm, assets_white_png, assets_white_png_len);
+
+  ctx->eye_buffer =
+      wl_buffer_from_image(ctx->shm, assets_eye_png, assets_eye_png_len);
+
+  for (int i = 0; i < 2; i++) {
+    ctx->eyes[i] = eye_create(ctx, ctx->white_buffer, ctx->eye_buffer, i);
+  }
+
+  wl_surface_commit(ctx->surface);
+
+  // should probably check if all globals got assigned
+  return true;
+}
+
+void n_run(n_ctx_t *ctx) {
+  while (!ctx->close_flag && wl_display_dispatch(ctx->display) != -1) {
+    // maybe add a dirty flag for this?
+    for (int i = 0; i < 2; i++) {
+      eye_update(&ctx->eyes[i], ctx->width, ctx->height, ctx->pointer_x,
+                 ctx->pointer_y);
+    }
+    wl_surface_commit(ctx->surface);
+  }
+}
+
+void n_destroy(n_ctx_t *ctx) {
+  for (int i = 0; i < 2; i++) {
+    eye_destroy(&ctx->eyes[i]);
+  }
+
+  wl_buffer_destroy(ctx->white_buffer);
+  wl_buffer_destroy(ctx->eye_buffer);
+
+  zxdg_toplevel_decoration_v1_destroy(ctx->decoration);
+  xdg_toplevel_destroy(ctx->xdg_toplevel);
+  xdg_surface_destroy(ctx->xdg_surface);
+  wp_viewport_destroy(ctx->viewport);
+  wl_surface_destroy(ctx->surface);
+  wl_buffer_destroy(ctx->buffer);
+  wl_pointer_release(ctx->pointer);
+  wl_seat_release(ctx->seat);
+  zxdg_decoration_manager_v1_destroy(ctx->decoration_manager);
+  wp_single_pixel_buffer_manager_v1_destroy(ctx->buffer_manager);
+  wp_viewporter_destroy(ctx->viewporter);
+  wl_subcompositor_destroy(ctx->subcompositor);
+  xdg_wm_base_destroy(ctx->wm_base);
+  wl_shm_release(ctx->shm);
+  wl_compositor_destroy(ctx->compositor);
+  wl_registry_destroy(ctx->registry);
+
+  wl_display_disconnect(ctx->display);
 }
 
 int main() {
@@ -355,53 +488,13 @@ int main() {
       .width = WHITE_WIDTH * 2 + EYE_OFFSET,
       .height = WHITE_HEIGHT,
   };
-  ctx.display = wl_display_connect(NULL);
-  ctx.registry = wl_display_get_registry(ctx.display);
 
-  wl_registry_add_listener(ctx.registry, &wl_registry_listener, &ctx);
-  wl_display_roundtrip(ctx.display);
-
-  ctx.surface = wl_compositor_create_surface(ctx.compositor);
-  ctx.buffer = wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(
-      ctx.buffer_manager, 0, 0, 0, 0);
-  ctx.viewport = wp_viewporter_get_viewport(ctx.viewporter, ctx.surface);
-
-  ctx.xdg_surface = xdg_wm_base_get_xdg_surface(ctx.wm_base, ctx.surface);
-  xdg_surface_add_listener(ctx.xdg_surface, &surface_listener, &ctx);
-
-  ctx.xdg_toplevel = xdg_surface_get_toplevel(ctx.xdg_surface);
-  xdg_toplevel_add_listener(ctx.xdg_toplevel, &toplevel_listener, &ctx);
-
-  xdg_toplevel_set_title(ctx.xdg_toplevel, "9oclock");
-  xdg_toplevel_set_app_id(ctx.xdg_toplevel, "9oclock");
-
-  ctx.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
-      ctx.decoration_manager, ctx.xdg_toplevel);
-  zxdg_toplevel_decoration_v1_set_mode(
-      ctx.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE); // idk
-
-  struct wl_buffer *white_buffer =
-      wl_buffer_from_image(ctx.shm, assets_white_png, assets_white_png_len);
-
-  struct wl_buffer *eye_buffer =
-      wl_buffer_from_image(ctx.shm, assets_eye_png, assets_eye_png_len);
-
-  for (int i = 0; i < 2; i++) {
-    ctx.eyes[i] = eye_create(&ctx, white_buffer, eye_buffer, i);
+  if (!n_init(&ctx)) {
+    return 1;
   }
 
-  wl_surface_commit(ctx.surface);
-
-  while (!ctx.close_flag) {
-    wl_display_dispatch(ctx.display);
-
-    for (int i = 0; i < 2; i++) {
-
-      eye_update(&ctx.eyes[i], ctx.width, ctx.height, ctx.pointer_x,
-                 ctx.pointer_y);
-    }
-    wl_surface_commit(ctx.surface);
-  }
+  n_run(&ctx);
+  n_destroy(&ctx);
 
   return 0;
 }

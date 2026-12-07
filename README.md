@@ -1,4 +1,4 @@
-xeyes clone for wayland but instead of procedural eyes it uses the apple emoji
+9oclock - xeyes but for wayland with a twist
 
 * mainly a program for me to learn how to work with wayland
 
