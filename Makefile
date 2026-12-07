@@ -5,7 +5,7 @@ WLPROTOCOLDIR := $(shell pkg-config wayland-protocols --variable=pkgdatadir)
 WLHEADERS := $(WLDIR)/xdg-shell.h $(WLDIR)/xdg-decoration-unstable-v1.h $(WLDIR)/single-pixel-buffer-v1.h $(WLDIR)/viewporter.h
 
 
-SRC := main.c
+SRC := main.c shm.c
 WLSRC := $(WLHEADERS:.h=.c)
 CFLAGS = -Wall -Wextra -g -I$(WLDIR)
 CFLAGS  += $(shell pkg-config --cflags wayland-client)
