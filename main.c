@@ -440,7 +440,11 @@ bool n_init(n_ctx_t *ctx) {
 
   wl_surface_commit(ctx->surface);
 
-  // should probably check if all globals got assigned
+  if (!ctx->compositor || !ctx->subcompositor || !ctx->wm_base || !ctx->shm ||
+      !ctx->buffer_manager || !ctx->viewporter) {
+    return false;
+  }
+
   return true;
 }
 
@@ -469,7 +473,10 @@ void n_destroy(n_ctx_t *ctx) {
   wp_viewport_destroy(ctx->viewport);
   wl_surface_destroy(ctx->surface);
   wl_buffer_destroy(ctx->buffer);
-  wl_pointer_release(ctx->pointer);
+
+  if (ctx->pointer)
+    wl_pointer_release(ctx->pointer);
+
   wl_seat_release(ctx->seat);
   zxdg_decoration_manager_v1_destroy(ctx->decoration_manager);
   wp_single_pixel_buffer_manager_v1_destroy(ctx->buffer_manager);
