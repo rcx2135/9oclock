@@ -14,7 +14,17 @@
         pname = "9oclock";
         version = "0.1.0";
 
-        src = ./.;
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./Makefile
+            ./main.c
+            ./shm.c
+            ./shm.h
+            ./stb_image.h
+            ./assets
+          ];
+        };
 
         nativeBuildInputs = with pkgs; [
           pkg-config
