@@ -6,6 +6,7 @@
 #include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
 #include <fcntl.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -37,6 +38,8 @@ typedef struct {
   struct wl_subsurface *eye_sub;
   struct wp_viewport *eye_viewport;
 
+  int white_width, white_height;
+  int eye_width, eye_height;
 } eye_t;
 
 typedef struct {
@@ -63,6 +66,9 @@ typedef struct {
 
   eye_t eyes[2];
 
+  double pointer_x;
+  double pointer_y;
+
   int width;
   int height;
   bool close_flag;
@@ -79,35 +85,36 @@ static void pointer_motion_handler(void *data, struct wl_pointer *pointer,
                                    uint32_t time, wl_fixed_t x, wl_fixed_t y) {
   n_ctx_t *ctx = data;
 
-  double dx = wl_fixed_to_double(x);
-  double dy = wl_fixed_to_double(y);
+  ctx->pointer_x = wl_fixed_to_double(x);
+  ctx->pointer_y = wl_fixed_to_double(y);
 
-  printf("dx: %f dy: %f\n", dx, dy);
+  printf("dx: %f dy: %f\n", ctx->pointer_x, ctx->pointer_y);
 }
 
-static void pointer_enter_handler(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-                  struct wl_surface *surface, wl_fixed_t surface_x,
-                  wl_fixed_t surface_y) {}
+static void pointer_enter_handler(void *data, struct wl_pointer *wl_pointer,
+                                  uint32_t serial, struct wl_surface *surface,
+                                  wl_fixed_t surface_x, wl_fixed_t surface_y) {}
 
-static void pointer_leave_handler(void *data,
-		      struct wl_pointer *wl_pointer,
-		      uint32_t serial,
-		      struct wl_surface *surface) {}
+static void pointer_leave_handler(void *data, struct wl_pointer *wl_pointer,
+                                  uint32_t serial, struct wl_surface *surface) {
+}
 
-static void pointer_frame_handler(void *data,
-		      struct wl_pointer *wl_pointer) {}
+static void pointer_frame_handler(void *data, struct wl_pointer *wl_pointer) {}
+
+static void pointer_button_handler(void *data, struct wl_pointer *wl_pointer,
+                                   uint32_t serial, uint32_t time,
+                                   uint32_t button, uint32_t state) {}
 
 static struct wl_pointer_listener pointer_listener = {
     .motion = pointer_motion_handler,
     .leave = pointer_leave_handler,
     .enter = pointer_enter_handler,
     .frame = pointer_frame_handler,
+    .button = pointer_button_handler,
 };
 
 static void seat_capabilities_handler(void *data, struct wl_seat *wl_seat,
                                       uint32_t capabilities) {
-
-  printf("wdfkdsffkd\n");
   n_ctx_t *ctx = data;
 
   if (!ctx->pointer && capabilities & WL_SEAT_CAPABILITY_POINTER) {
@@ -198,18 +205,99 @@ static struct xdg_toplevel_listener toplevel_listener = {
     .wm_capabilities = toplevel_wm_capabilities,
 };
 
+void eye_resize(eye_t *eye, int window_width, int window_height, int n) {
+
+  eye->white_width = window_width / 2;
+  eye->white_height = window_height;
+
+  eye->eye_width = EYE_WIDTH * window_width / (WHITE_WIDTH * 2);
+  eye->eye_height = EYE_HEIGHT * window_height / WHITE_HEIGHT;
+
+  wp_viewport_set_destination(eye->white_viewport, eye->white_width,
+                              eye->white_height);
+
+  wp_viewport_set_destination(eye->eye_viewport, eye->eye_width,
+                              eye->eye_height);
+
+  wl_subsurface_set_position(eye->white_sub, n * eye->white_width, 0);
+
+  wl_surface_commit(eye->eye_surface);
+}
+
+void eye_update(eye_t *eye, int window_width, int window_height,
+                double pointer_x, double pointer_y) {
+
+  float x = pointer_x - window_width / 2.0f;
+  float y = pointer_y - window_height / 2.0f;
+
+  float nx = x / ((eye->white_width - eye->eye_width) / 2.0f);
+  float ny = y / ((eye->white_height - eye->eye_height) / 2.0f);
+
+  float len = sqrtf(nx * nx + ny * ny);
+
+  if (len > 1.0f) {
+    x /= len;
+    y /= len;
+  }
+
+  wl_subsurface_set_position(
+      eye->eye_sub, (eye->white_width - eye->eye_width) / 2 + (int)x,
+      (eye->white_height - eye->eye_height) / 2 + (int)y);
+
+  wl_surface_commit(eye->white_surface);
+}
+
+eye_t eye_create(n_ctx_t *ctx, struct wl_buffer *white_buffer,
+                 struct wl_buffer *eye_buffer, int n) {
+  eye_t eye;
+
+  eye.white_surface = wl_compositor_create_surface(ctx->compositor);
+  eye.white_sub = wl_subcompositor_get_subsurface(
+      ctx->subcompositor, eye.white_surface, ctx->surface);
+  eye.white_viewport =
+      wp_viewporter_get_viewport(ctx->viewporter, eye.white_surface);
+
+  eye.eye_surface = wl_compositor_create_surface(ctx->compositor);
+  eye.eye_sub = wl_subcompositor_get_subsurface(
+      ctx->subcompositor, eye.eye_surface, eye.white_surface);
+  eye.eye_viewport =
+      wp_viewporter_get_viewport(ctx->viewporter, eye.eye_surface);
+
+  wl_surface_attach(eye.white_surface, white_buffer, 0, 0);
+  wl_surface_attach(eye.eye_surface, eye_buffer, 0, 0);
+
+  wl_subsurface_set_position(eye.white_sub, n * EYE_WIDTH * 2, 0);
+  wl_subsurface_set_position(eye.eye_sub, 0, (WHITE_HEIGHT - EYE_HEIGHT) / 2);
+
+  wp_viewport_set_destination(eye.white_viewport, WHITE_WIDTH, WHITE_HEIGHT);
+  wp_viewport_set_destination(eye.eye_viewport, EYE_WIDTH, EYE_HEIGHT);
+
+  struct wl_region *empty_region = wl_compositor_create_region(ctx->compositor);
+
+  wl_surface_set_input_region(eye.white_surface, empty_region);
+  wl_surface_set_input_region(eye.eye_surface, empty_region);
+
+  wl_region_destroy(empty_region);
+
+  wl_surface_damage(eye.white_surface, 0, 0, WHITE_WIDTH, WHITE_HEIGHT);
+  wl_surface_commit(eye.white_surface);
+
+  wl_surface_damage(eye.eye_surface, 0, 0, EYE_WIDTH, EYE_HEIGHT);
+  wl_surface_commit(eye.eye_surface);
+
+  return eye;
+}
+
 static void surface_configure(void *data, struct xdg_surface *xdg_surface,
                               uint32_t serial) {
   printf("configure\n");
   n_ctx_t *ctx = data;
   xdg_surface_ack_configure(xdg_surface, serial);
 
-  //   for (int i = 0; i < 2; i++) { // maybe sizeof
-  //     wp_viewport_set_destination(ctx->eyes[i].white_viewport, 50, 50);
-  //
-  //     wl_surface_commit(ctx->eyes[i].white_surface);
-  //   }
+  for (int i = 0; i < 2; i++) {
+    eye_resize(&ctx->eyes[i], ctx->width, ctx->height, i);
 
+  }
   wl_surface_attach(ctx->surface, ctx->buffer, 0, 0);
   // wl_surface_damage_buffer(ctx->surface, 0, 0, ctx->width, ctx->height);
   wl_surface_damage(ctx->surface, 0, 0, ctx->width, ctx->height);
@@ -261,42 +349,6 @@ struct wl_buffer *wl_buffer_from_image(struct wl_shm *shm,
   return buffer;
 }
 
-void eye_resize(eye_t *eye, int parent_width, int parent_height) {}
-
-eye_t eye_create(n_ctx_t *ctx, struct wl_buffer *white_buffer,
-                 struct wl_buffer *eye_buffer, int n) {
-  eye_t eye;
-
-  eye.white_surface = wl_compositor_create_surface(ctx->compositor);
-  eye.white_sub = wl_subcompositor_get_subsurface(
-      ctx->subcompositor, eye.white_surface, ctx->surface);
-  eye.white_viewport =
-      wp_viewporter_get_viewport(ctx->viewporter, eye.white_surface);
-
-  eye.eye_surface = wl_compositor_create_surface(ctx->compositor);
-  eye.eye_sub = wl_subcompositor_get_subsurface(
-      ctx->subcompositor, eye.eye_surface, eye.white_surface);
-  eye.eye_viewport =
-      wp_viewporter_get_viewport(ctx->viewporter, eye.eye_surface);
-
-  wl_surface_attach(eye.white_surface, white_buffer, 0, 0);
-  wl_surface_attach(eye.eye_surface, eye_buffer, 0, 0);
-
-  wl_subsurface_set_position(eye.white_sub, n * EYE_WIDTH * 2, 0);
-  wl_subsurface_set_position(eye.eye_sub, 0, (WHITE_HEIGHT - EYE_HEIGHT) / 2);
-
-  wp_viewport_set_destination(eye.white_viewport, WHITE_WIDTH, WHITE_HEIGHT);
-  wp_viewport_set_destination(eye.eye_viewport, EYE_WIDTH, EYE_HEIGHT);
-
-  wl_surface_damage(eye.white_surface, 0, 0, WHITE_WIDTH, WHITE_HEIGHT);
-  wl_surface_commit(eye.white_surface);
-
-  wl_surface_damage(eye.eye_surface, 0, 0, EYE_WIDTH, EYE_HEIGHT);
-  wl_surface_commit(eye.eye_surface);
-
-  return eye;
-}
-
 int main() {
   n_ctx_t ctx = {
       .width = WHITE_WIDTH * 2,
@@ -340,6 +392,13 @@ int main() {
 
   while (!ctx.close_flag) {
     wl_display_dispatch(ctx.display);
+
+    for (int i = 0; i < 2; i++) {
+
+      eye_update(&ctx.eyes[i], ctx.width, ctx.height, ctx.pointer_x,
+                 ctx.pointer_y);
+    }
+    wl_surface_commit(ctx.surface);
   }
 
   return 0;
