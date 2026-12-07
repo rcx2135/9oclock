@@ -19,6 +19,7 @@
         nativeBuildInputs = with pkgs; [
           pkg-config
           wayland-scanner
+          xxd
         ];
 
         buildInputs = with pkgs; [

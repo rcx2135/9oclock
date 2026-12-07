@@ -1,13 +1,15 @@
 BUILDDIR = build
 WLDIR := $(BUILDDIR)/wl
+ASSETSDIR := $(BUILDDIR)/assets
 WLPROTOCOLDIR := $(shell pkg-config wayland-protocols --variable=pkgdatadir)
 
 WLHEADERS := $(WLDIR)/xdg-shell.h $(WLDIR)/xdg-decoration-unstable-v1.h $(WLDIR)/single-pixel-buffer-v1.h $(WLDIR)/viewporter.h
 
 
 SRC := main.c shm.c
+ASSETS := $(ASSETSDIR)/eye.h $(ASSETSDIR)/white.h
 WLSRC := $(WLHEADERS:.h=.c)
-CFLAGS = -Wall -Wextra -g -I$(WLDIR)
+CFLAGS = -Wall -Wextra -g -I$(WLDIR) -I$(ASSETSDIR)
 CFLAGS  += $(shell pkg-config --cflags wayland-client)
 LDFLAGS += $(shell pkg-config wayland-client --libs) -lm
 
@@ -40,7 +42,13 @@ $(WLDIR)/%.o: $(WLDIR)/%.c
 # $(BUILDDIR): make dir dependancies or something
 # 	mkdir -p $@
 
-$(SRC): wayland-protocols
+$(ASSETSDIR):
+	mkdir -p $(ASSETSDIR)
+
+$(ASSETSDIR)/%.h: assets/%.png | $(ASSETSDIR)
+	xxd -i $< > $@
+
+$(SRC): wayland-protocols $(ASSETS)
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS)  -o $(TARGET) $(OBJS)

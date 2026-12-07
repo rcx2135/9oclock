@@ -15,12 +15,14 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "eye.h"
 #include "shm.h"
+#include "white.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-const int EYE_OFFSET = 10;
+const int EYE_OFFSET = 5;
 
 const int WHITE_WIDTH = 72;
 const int WHITE_HEIGHT = 120;
@@ -87,8 +89,6 @@ static void pointer_motion_handler(void *data, struct wl_pointer *pointer,
 
   ctx->pointer_x = wl_fixed_to_double(x);
   ctx->pointer_y = wl_fixed_to_double(y);
-
-  printf("dx: %f dy: %f\n", ctx->pointer_x, ctx->pointer_y);
 }
 
 static void pointer_enter_handler(void *data, struct wl_pointer *wl_pointer,
@@ -207,7 +207,8 @@ static struct xdg_toplevel_listener toplevel_listener = {
 
 void eye_resize(eye_t *eye, int window_width, int window_height, int n) {
 
-  eye->white_width = window_width / 2;
+  eye->white_width = (window_width - EYE_OFFSET) / 2;
+
   eye->white_height = window_height;
 
   eye->eye_width = EYE_WIDTH * window_width / (WHITE_WIDTH * 2);
@@ -219,7 +220,8 @@ void eye_resize(eye_t *eye, int window_width, int window_height, int n) {
   wp_viewport_set_destination(eye->eye_viewport, eye->eye_width,
                               eye->eye_height);
 
-  wl_subsurface_set_position(eye->white_sub, n * eye->white_width, 0);
+  wl_subsurface_set_position(eye->white_sub,
+                             n * (eye->white_width + EYE_OFFSET), 0);
 
   wl_surface_commit(eye->eye_surface);
 }
@@ -266,7 +268,7 @@ eye_t eye_create(n_ctx_t *ctx, struct wl_buffer *white_buffer,
   wl_surface_attach(eye.white_surface, white_buffer, 0, 0);
   wl_surface_attach(eye.eye_surface, eye_buffer, 0, 0);
 
-  wl_subsurface_set_position(eye.white_sub, n * EYE_WIDTH * 2, 0);
+  wl_subsurface_set_position(eye.white_sub, n * (WHITE_WIDTH + EYE_OFFSET), 0);
   wl_subsurface_set_position(eye.eye_sub, 0, (WHITE_HEIGHT - EYE_HEIGHT) / 2);
 
   wp_viewport_set_destination(eye.white_viewport, WHITE_WIDTH, WHITE_HEIGHT);
@@ -296,7 +298,6 @@ static void surface_configure(void *data, struct xdg_surface *xdg_surface,
 
   for (int i = 0; i < 2; i++) {
     eye_resize(&ctx->eyes[i], ctx->width, ctx->height, i);
-
   }
   wl_surface_attach(ctx->surface, ctx->buffer, 0, 0);
   // wl_surface_damage_buffer(ctx->surface, 0, 0, ctx->width, ctx->height);
@@ -310,10 +311,10 @@ static struct xdg_surface_listener surface_listener = {
 };
 
 struct wl_buffer *wl_buffer_from_image(struct wl_shm *shm,
-                                       const char *file_name) {
+                                       const unsigned char *data, int size) {
   int image_width, image_height, image_n;
-  unsigned char *image_data = stbi_load(file_name, &image_width, &image_height,
-                                        &image_n, STBI_rgb_alpha);
+  unsigned char *image_data = stbi_load_from_memory(
+      data, size, &image_width, &image_height, &image_n, STBI_rgb_alpha);
 
   const int stride = image_width * 4;
   const int shm_pool_size = image_height * stride;
@@ -351,7 +352,7 @@ struct wl_buffer *wl_buffer_from_image(struct wl_shm *shm,
 
 int main() {
   n_ctx_t ctx = {
-      .width = WHITE_WIDTH * 2,
+      .width = WHITE_WIDTH * 2 + EYE_OFFSET,
       .height = WHITE_HEIGHT,
   };
   ctx.display = wl_display_connect(NULL);
@@ -380,9 +381,10 @@ int main() {
       ctx.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE); // idk
 
   struct wl_buffer *white_buffer =
-      wl_buffer_from_image(ctx.shm, "assets/white.png");
+      wl_buffer_from_image(ctx.shm, assets_white_png, assets_white_png_len);
+
   struct wl_buffer *eye_buffer =
-      wl_buffer_from_image(ctx.shm, "assets/eye.png");
+      wl_buffer_from_image(ctx.shm, assets_eye_png, assets_eye_png_len);
 
   for (int i = 0; i < 2; i++) {
     ctx.eyes[i] = eye_create(&ctx, white_buffer, eye_buffer, i);
